@@ -36,30 +36,47 @@ def make_model(p):
                    dip=float(p["dip"]), q1=float(p["q"]))
 
 
+def make_sources(p, m, depth):
+    """Body sources in the rock (n_deep) plus, if the box is ticked, n_surface surface
+    sources on the chosen side ("both", "left" or "right")."""
+    ns = int(p["n_surface"]) if bool(p["surface"]) else 0
+    return H.noise_sources(n_deep=int(p["n_deep"]), n_surface=ns, side=str(p["side"]),
+                           model=m, depth=depth)
+
+
 def model_info(params):
-    """Impedance contrast and 1D f0 at x = 0 (shown before any run)."""
+    """Impedance contrast, 1D f0 range along the line, and the geometry (model depth,
+    interface, source positions) so the page can draw them before and during a run."""
     p = params.to_py() if hasattr(params, "to_py") else params
     m = make_model(p)
-    return _js(dict(contrast=float(m.contrast), f0=float(m.f0_1d(0.0))))
+    depth = H.model_depth(m)
+    src = make_sources(p, m, depth)
+    xx = np.linspace(-300.0, 300.0, 241)
+    f0 = m.f0_1d(REC_X)
+    return _js(dict(contrast=float(m.contrast), f0_min=float(np.nanmin(f0)), f0_max=float(np.nanmax(f0)),
+                    h_min=float(m.thickness(REC_X[0])), h_max=float(m.thickness(REC_X[-1])),
+                    depth=float(depth), iface_x=_f64(xx), iface_z=_f64(m.thickness(xx)),
+                    src_x=_f64(src[0]), src_z=_f64(src[1])))
 
 
 def run(params, progress=None, on_frame=None):
     """Site run + bare-rock reference run with the same noise sources.
 
-    params   : dict of slider values (vs1, vs2, rho_ratio, h0, dip, q, n_surface, T, dx)
+    params   : dict of control values (vs1, vs2, rho_ratio, h0, dip, q, n_deep, surface,
+               n_surface, side, T, dx)
     progress : JS callback(fraction)
     on_frame : JS callback(t, Float32Array frame), called a few times per second while
                the soft-layer run is going, so the page can draw the live wavefield
     Returns the geometry and every animation frame (for the replay)."""
     from pyodide.ffi import to_js
     p = params.to_py() if hasattr(params, "to_py") else params
-    key = tuple(sorted((k, float(v)) for k, v in p.items()))
+    key = tuple(sorted((k, str(v)) for k, v in p.items()))
     t0 = time.time()
     m = make_model(p)
-    dx, T, ns = float(p["dx"]), float(p["T"]), int(p["n_surface"])
+    dx, T = float(p["dx"]), float(p["T"])
     if key not in _cache:
-        grid = H.default_grid(dx)
-        src = H.noise_sources(n_surface=ns)
+        grid = H.grid_for(m, dx)
+        src = make_sources(p, m, grid.depth)
         last = [0.0]
 
         def live(t, frame):
@@ -78,7 +95,7 @@ def run(params, progress=None, on_frame=None):
     s = r["site"]
     times = sorted(s["snaps"])
     frames = np.stack([s["snaps"][t] for t in times])
-    xx = np.linspace(s["x_snap"][0], s["x_snap"][-1], 200)
+    xx = np.linspace(s["x_snap"][0], s["x_snap"][-1], 241)
     return _js(dict(
         seconds=time.time() - t0, dx=dx, T=T, dt_solver=float(s["dt_solver"]),
         x_snap=_f64(s["x_snap"]), z_snap=_f64(s["z_snap"]), frame_times=_f64(times),
@@ -108,7 +125,7 @@ def analysis(b):
     return _js(dict(
         x=_f64(x), f=_f64(f[sel]), R=_f64(R[sel]), nf=int(sel.sum()), nx=len(x),
         vmax=float(np.percentile(R[sel], 99)), f0=_f64(f0), A0=_f64(A0),
-        inband=[bool(v) for v in inband], H_implied=_f64(m.vs1 / (4 * f0)),
+        inband=[bool(v) for v in inband], n_in=int(inband.sum()), H_implied=_f64(m.vs1 / (4 * f0)),
         xx=_f64(xx), f0_1d=_f64(m.f0_1d(xx)), H_true=_f64(m.thickness(xx)),
         err_mean=float(np.mean(100 * (f0[inband] / m.f0_1d(x[inband]) - 1))) if inband.any() else 0.0))
 

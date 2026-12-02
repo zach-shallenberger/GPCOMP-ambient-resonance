@@ -28,9 +28,15 @@ FRAMES = np.round(np.arange(1.0, 7.001, 0.05), 3)       # animation frame times 
 REC_X = np.arange(-150.0, 150.1, 10.0)                  # surface receivers
 
 
-def run_model(model, dx, T, n_surface, progress=None, on_snapshot=None):
+def make_sources(model, dx, n_deep, n_surface, side):
+    """Body sources in the rock + optional surface sources on one or both sides."""
+    return H.noise_sources(n_deep=n_deep, n_surface=n_surface, side=side, model=model,
+                           depth=H.model_depth(model))
+
+
+def run_model(model, dx, T, n_deep, n_surface, side, progress=None, on_snapshot=None):
     """Site + reference runs for one model, cached in memory (all sessions) and on disk."""
-    key = (f"hvsr_v2_dx{dx}_T{T}_s{n_surface}_v{model.vs1:.0f}-{model.vs2:.0f}_r{model.rho1:.0f}-{model.rho2:.0f}"
+    key = (f"hvsr_v3_dx{dx}_T{T}_n{n_deep}_s{n_surface}{side}_v{model.vs1:.0f}-{model.vs2:.0f}_r{model.rho1:.0f}-{model.rho2:.0f}"
            f"_h{model.h0:.1f}_d{model.dip:.1f}_q{model.q1:.0f}")
     mem = pn.state.cache.setdefault("hvsr", {})
     if key in mem:
@@ -39,8 +45,8 @@ def run_model(model, dx, T, n_surface, progress=None, on_snapshot=None):
     if path.exists():
         out = pickle.loads(path.read_bytes())
     else:
-        grid = H.default_grid(dx)
-        src = H.noise_sources(n_surface=n_surface)
+        grid = H.grid_for(model, dx)
+        src = make_sources(model, dx, n_deep, n_surface, side)
         p1 = (lambda q: progress(0.5 * q)) if progress else None
         p2 = (lambda q: progress(0.5 + 0.5 * q)) if progress else None
         site = H.simulate_noise(model, grid, T, REC_X, src=src, progress=p1, snapshots=FRAMES,
@@ -58,10 +64,22 @@ w_grid = pn.widgets.Select(name="Grid", options=list(GRIDS), value=list(GRIDS)[0
 w_vs1 = pn.widgets.IntSlider(name="Soft layer Vs₁ (m/s)", start=150, end=500, step=10, value=250)
 w_vs2 = pn.widgets.IntSlider(name="Rock Vs₂ (m/s)", start=400, end=2000, step=50, value=1000)
 w_rho = pn.widgets.FloatSlider(name="Density ratio ρ₂/ρ₁ (ρ₁ = 1800 kg/m³)", start=1.0, end=1.5, step=0.05, value=1.3)
-w_h0 = pn.widgets.IntSlider(name="Layer thickness at x = 0 (m)", start=10, end=60, step=1, value=30)
-w_dip = pn.widgets.FloatSlider(name="Interface dip (deg, + = thickens to the right)", start=-15, end=15, step=1, value=5)
+w_h0 = pn.widgets.IntSlider(name="Layer thickness at the first station, x = -150 m (m)", start=5, end=60, step=1, value=10)
+w_dip = pn.widgets.FloatSlider(name="Interface dip (deg, thickens to the right)", start=0, end=30, step=1, value=10)
 w_q = pn.widgets.IntSlider(name="Soft-layer Q (0 = no damping)", start=0, end=100, step=5, value=20)
-w_surf = pn.widgets.IntSlider(name="Extra surface-wave sources (beyond the line ends)", start=0, end=12, step=2, value=0)
+w_deep = pn.widgets.IntInput(name="Noise sources in the rock", start=1, end=300, value=60)
+w_has_surf = pn.widgets.Checkbox(name="Add surface-wave sources (2 m deep, 20-140 m beyond the line ends)", value=False)
+w_surf = pn.widgets.IntInput(name="Number of surface-wave sources", start=1, end=60, value=10, visible=False)
+w_side = pn.widgets.Select(name="Surface waves arrive from",
+                           options={"both sides": "both", "left only (thin side)": "left", "right only (thick side)": "right"},
+                           value="both", visible=False)
+
+
+def _toggle_surface(e):
+    w_surf.visible = w_side.visible = e.new
+
+
+w_has_surf.param.watch(_toggle_surface, "value")
 w_T = pn.widgets.Select(name="Noise record length", options={"30 s": 30.0, "60 s": 60.0, "120 s": 120.0}, value=60.0)
 w_run = pn.widgets.Button(name="Run solver", button_type="primary")
 bar = pn.indicators.Progress(name="solver", value=0, max=100, visible=False)
@@ -80,11 +98,16 @@ def current_model():
 
 def show_contrast(*_):
     m = current_model()
-    contrast_note.object = (f"Impedance contrast ρ₂Vs₂/ρ₁Vs₁ = **{m.contrast:.1f}**; "
-                            f"1D f₀ at x = 0: Vs₁/4H = **{m.f0_1d(0):.2f} Hz**")
+    f0 = m.f0_1d(REC_X)
+    out = (" Stations with f₀ < 0.7 Hz are below the noise band and get no pick."
+           if np.nanmin(f0) < 0.7 else "")
+    contrast_note.object = (f"Impedance contrast ρ₂Vs₂/ρ₁Vs₁ = **{m.contrast:.1f}**. Under the line H goes from "
+                            f"{m.thickness(REC_X[0]):.0f} to {m.thickness(REC_X[-1]):.0f} m, so the 1D f₀ = Vs₁/4H "
+                            f"goes from **{np.nanmax(f0):.2f}** to **{np.nanmin(f0):.2f} Hz**. "
+                            f"Model depth {H.model_depth(m):.0f} m.{out}")
 
 
-for w in (w_vs1, w_vs2, w_rho, w_h0):
+for w in (w_vs1, w_vs2, w_rho, w_h0, w_dip):
     w.param.watch(show_contrast, "value")
 show_contrast()
 
@@ -100,7 +123,7 @@ def wave_figure(frame, t, run_or_model, xs, zs, lim, src=None, live=False):
     ax.plot(REC_X, np.full_like(REC_X, 2.0), "gv", ms=5, clip_on=False)
     if src is not None:
         ax.plot(src[0], src[1], "k*", ms=6)
-    ax.text(xs[0] + 8, 6, f"soft layer Vs₁ = {m.vs1:.0f} m/s", fontsize=8, va="top")
+    ax.text(xs[-1] - 8, 6, f"soft layer Vs₁ = {m.vs1:.0f} m/s", fontsize=8, va="top", ha="right")
     ax.text(xs[0] + 8, zs[-1] - 8, f"rock Vs₂ = {m.vs2:.0f} m/s", fontsize=8)
     what = "solver running" if live else "replay"
     ax.set(xlim=(xs[0], xs[-1]), ylim=(zs[-1], 0), xlabel="x (m)", ylabel="depth (m)",
@@ -137,11 +160,12 @@ movie_note = pn.pane.Markdown("")
 
 
 async def rerun(_=None):
-    model, dx, T, ns = current_model(), GRIDS[w_grid.value], w_T.value, w_surf.value
+    model, dx, T = current_model(), GRIDS[w_grid.value], w_T.value
+    nd, ns, side = int(w_deep.value), int(w_surf.value) if w_has_surf.value else 0, w_side.value
     w_run.disabled, bar.visible, bar.value = True, True, 0
     status.object = "*Running the SH solver: soft-layer model, then the bare-rock reference...*"
     t0 = time.time()
-    src = H.noise_sources(n_surface=ns)
+    src = make_sources(model, dx, nd, ns, side)
     last = [0.0]
 
     def progress(q):
@@ -151,7 +175,7 @@ async def rerun(_=None):
         if time.time() - last[0] < 0.4:
             return
         last[0] = time.time()
-        g = H.default_grid(dx)
+        g = H.grid_for(model, dx)
         keep = np.abs(g.x) <= g.half_width + 1e-9
         sd = max(1, int(round(4.0 / dx)))
         xs, zs = g.x[keep][::sd], g.z[(g.z >= 0) & (g.z <= g.depth + 1e-9)][::sd]
@@ -159,7 +183,7 @@ async def rerun(_=None):
         wave_pane.object = png_html(wave_figure(frame, t, model, xs, zs, lim, src, live=True))
 
     try:
-        state["run"] = await asyncio.to_thread(run_model, model, dx, T, ns, progress, live)
+        state["run"] = await asyncio.to_thread(run_model, model, dx, T, nd, ns, side, progress, live)
         status.object = f"Solver ready ({time.time() - t0:.1f} s): {T:.0f} s of noise, dx = {dx} m."
     except Exception as err:
         status.object = f"**Solver failed:** {err!r}"
@@ -169,8 +193,10 @@ async def rerun(_=None):
     refresh.value += 1
     movie_note.object = "*Rendering the animation...*"
     wave_pane.object = await asyncio.to_thread(make_gif, state["run"])
-    movie_note.object = ("Horizontal (SH) ground motion from 60 random noise sources in the rock; "
-                         "the soft layer traps and amplifies it. Loops in the browser.")
+    sides = {"both": "both sides", "left": "the left only", "right": "the right only"}[side]
+    movie_note.object = (f"Horizontal (SH) ground motion from {nd} random noise sources in the rock"
+                         + (f" and {ns} surface-wave sources from {sides}" if ns else "")
+                         + "; the soft layer traps and amplifies it. Replays the first 7 s in a loop.")
 
 
 w_run.on_click(rerun)
@@ -296,11 +322,13 @@ summary = pn.pane.Markdown(
 
 controls = pn.Column(
     "### Model (needs a solver run)", w_grid, w_vs1, w_vs2, w_rho, w_h0, w_dip, w_q, contrast_note,
-    "### Noise", w_surf, w_T, w_run, bar, status,
+    "### Noise", w_deep, w_has_surf, w_surf, w_side, w_T, w_run, bar, status,
     "### Analysis (instant)", w_ko,
     pn.pane.Markdown("2D depth slice, SH wave equation ρu_tt = ∇·(μ∇u) with a free surface, solved by "
-                     "FD leapfrog with a conservative variable-μ operator. 60 noise sources in the rock fire "
-                     "band-limited random noise simultaneously, so waves arrive from all directions."),
+                     "FD leapfrog with a conservative variable-μ operator. Noise sources in the rock (and optional "
+                     "surface-wave sources beyond one or both line ends) fire band-limited random noise "
+                     "simultaneously. The interface is one straight plane; left of the first station it "
+                     "rises to the surface (rock outcrop)."),
 )
 pn.template.FastListTemplate(
     title="HVSR-style site response of a dipping soft layer",
