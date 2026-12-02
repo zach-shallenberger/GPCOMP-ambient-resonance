@@ -35,9 +35,10 @@ where σ(x, z) is the sponge damping plus a viscous damping in the soft layer (Q
 
 ## Main findings
 - **Flat layer.** With noise from all directions, f₀ = Vs₁/4H within 4% at every receiver. The peak is about 12% below the 1D vertical-incidence value.
-- **Dip.** f₀ varies more smoothly along the line than Vs₁/4H(x), so converting with the 1D rule underestimates the depth. The mean error is −4% at 5°, −11% at 10° and −15% at 15°, and up to −25 to −35% under the thick side.
-- **Contrast.** A stronger contrast makes the 2D error larger, not smaller. At 10° dip the f₀ error is about 5% for a contrast of 2.6 but 20–35% for a contrast of 10, because a strong contrast traps the waves and lets them spread along the layer. The peak is taller and easier to pick, but harder to interpret with 1D theory.
-- **Surface-wave noise** from nearby lateral sources makes the ratio station-dependent.
+- **Dip.** f₀ varies more smoothly along the line than Vs₁/4H(x), so converting with the 1D rule underestimates the depth: about −14% on average at 10° (up to −22%). At 20–30° the picks over the thick part lock onto one laterally coupled resonance near 1 Hz, so the inferred depth stalls at 50–60 m while the true depth keeps growing.
+- **Steep dips leave the noise band.** Hinged at 10 m under the first station, the layer reaches 63, 119 and 183 m under the line at 10°, 20° and 30°. Where Vs₁/4H < 0.8 Hz there is nothing to pick in the 0.6–9 Hz noise: 31, 19 and 12 of the 31 stations are usable.
+- **Contrast.** A stronger contrast makes the 2D error larger, not smaller. At 10° dip the f₀ error is under about 10% for a contrast of 2.6 but 20–35% for a contrast of 10, because a strong contrast traps the waves and lets them spread along the layer. The peak is taller and easier to pick, but harder to interpret with 1D theory.
+- **Surface-wave direction.** On the 10° dip, 12 surface-wave sources lower the mean f₀ error from +17% (body waves only) to about +11% when they come from both sides or from the thick side only, but not from the thin side only (+18%). The differences are about as large as the jumps between competing peaks, so treat them as a trend.
 
 ## Running it yourself
 
