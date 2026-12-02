@@ -4,7 +4,7 @@
 
 const $ = (id) => document.getElementById(id);
 const MODEL_KEYS = ["vs1", "vs2", "rho_ratio", "h0", "dip", "q"];
-const RUN_KEYS = [...MODEL_KEYS, "n_surface", "T", "dx"];
+const RUN_KEYS = [...MODEL_KEYS, "n_deep", "surface", "n_surface", "side", "T", "dx"];
 const FMT = { rho_ratio: (v) => Number(v).toFixed(2) };
 
 // ------------------------------------------------------------------ worker plumbing
@@ -14,6 +14,7 @@ const pending = new Map();
 let live = null;          // geometry for frames drawn while the solver runs
 let replay = null;        // finished run: geometry + all frames
 let replayTimer = null;
+let info = null;          // latest model geometry from the worker (depth, interface, sources)
 
 worker.onmessage = (e) => {
   const m = e.data;
@@ -47,14 +48,19 @@ function call(cmd, args = {}) {
 function params() {
   const p = {};
   for (const k of RUN_KEYS) p[k] = Number($(k).value);
+  p.surface = $("surface").checked;
+  p.side = $("side").value;
+  p.n_deep = Math.max(1, Math.min(300, Math.round(p.n_deep) || 60));
+  p.n_surface = Math.max(1, Math.min(60, Math.round(p.n_surface) || 10));
   return p;
 }
 
-for (const k of [...MODEL_KEYS, "n_surface", "b", "station"]) {
+for (const k of [...MODEL_KEYS, "b", "station"]) {
   const show = () => { $(k + "-v").textContent = (FMT[k] || String)($(k).value); };
   $(k).addEventListener("input", show); show();
 }
-for (const k of MODEL_KEYS) $(k).addEventListener("change", updateInfo);
+for (const k of [...MODEL_KEYS, "n_deep", "surface", "n_surface", "side"]) $(k).addEventListener("change", updateInfo);
+$("surface").addEventListener("change", () => { $("surface-opts").hidden = !$("surface").checked; });
 $("b").addEventListener("change", refreshAnalysis);
 $("station").addEventListener("input", () => {
   const j = Number($("station").value) - 1;
@@ -66,19 +72,23 @@ $("run").addEventListener("click", runSolver);
 
 async function updateInfo() {
   const r = await call("info", { params: params() });
-  $("contrast").innerHTML = `Impedance contrast ρ₂Vs₂/ρ₁Vs₁ = <b>${r.contrast.toFixed(1)}</b>; ` +
-    `1D f₀ at x = 0: Vs₁/4H = <b>${r.f0.toFixed(2)} Hz</b>`;
+  info = r;
+  const out = r.f0_min < 0.7 ? ` Stations where f₀ < 0.7 Hz (H ≳ ${(Number($("vs1").value) / 2.8).toFixed(0)} m) are below the noise band and get no pick.` : "";
+  $("contrast").innerHTML = `Impedance contrast ρ₂Vs₂/ρ₁Vs₁ = <b>${r.contrast.toFixed(1)}</b>. ` +
+    `Under the line H goes from ${r.h_min.toFixed(0)} to ${r.h_max.toFixed(0)} m, so the 1D f₀ = Vs₁/4H goes from ` +
+    `<b>${r.f0_max.toFixed(2)}</b> to <b>${r.f0_min.toFixed(2)} Hz</b>. Model depth ${r.depth.toFixed(0)} m.${out}`;
+  return r;
 }
 
 // ------------------------------------------------------------------ solver run
-function liveGeometry(p) {
-  // the same snapshot grid as hvsr.simulate_noise: physical box +-300 m by 250 m
+function liveGeometry(p, g) {
+  // the same snapshot grid as hvsr.simulate_noise: physical box +-300 m by the model depth
   const sd = Math.max(1, Math.round(4 / p.dx)), h = p.dx * sd;
   const xs = [], zs = [];
   for (let x = -300; x <= 300 + 1e-9; x += h) xs.push(x);
-  for (let z = 0; z <= 250 + 1e-9; z += h) zs.push(z);
-  const ix = xs.map((x) => x), iz = xs.map((x) => Math.max(p.h0 + Math.tan(p.dip * Math.PI / 180) * x, 8));
-  return { x_snap: xs, z_snap: zs, nx: xs.length, nz: zs.length, iface_x: ix, iface_z: iz,
+  for (let z = 0; z <= g.depth + 1e-9; z += h) zs.push(z);
+  return { x_snap: xs, z_snap: zs, nx: xs.length, nz: zs.length, iface_x: g.iface_x, iface_z: g.iface_z,
+           src_x: g.src_x, src_z: g.src_z,
            rec_x: Array.from({ length: 31 }, (_, i) => -150 + 10 * i), vs1: p.vs1, vs2: p.vs2 };
 }
 
@@ -87,11 +97,12 @@ async function runSolver() {
   $("run").disabled = true; $("bar").hidden = false; $("bar").value = 0;
   $("status").textContent = "Running the SH solver: soft-layer model, then the bare-rock reference...";
   clearInterval(replayTimer); replay = null;
-  live = liveGeometry(p);
+  live = liveGeometry(p, await updateInfo());
   $("wave-note").textContent = "Solver running: live wavefield.";
   const t0 = performance.now();
   try {
     replay = await call("run", { params: p });
+    replay.side = p.side;
     const s = ((performance.now() - t0) / 1000).toFixed(1);
     $("status").textContent = `Solver ready (${s} s): ${p.T} s of noise, Δx = ${p.dx} m, Δt = ${(1000 * replay.dt_solver).toFixed(2)} ms.`;
     startReplay();
@@ -106,8 +117,11 @@ async function runSolver() {
 function startReplay() {
   const r = replay, n = r.nx * r.nz, nt = r.frame_times.length;
   let i = 0;
-  $("wave-note").textContent = `Horizontal (SH) ground motion from ${r.src_x.length} random noise sources in the rock (stars), ` +
-    "recorded by 31 surface stations (green). The soft layer traps and amplifies it. Replaying the first 7 s in a loop.";
+  const nsurf = r.src_z.filter((z) => z < 5).length, ndeep = r.src_z.length - nsurf;
+  const side = { both: "both sides", left: "the left only", right: "the right only" }[r.side];
+  $("wave-note").textContent = `Horizontal (SH) ground motion from ${ndeep} random noise sources in the rock (stars)` +
+    (nsurf ? ` and ${nsurf} surface-wave sources from ${side}` : "") +
+    ", recorded by 31 surface stations (green). The soft layer traps and amplifies it. Replaying the first 7 s in a loop.";
   replayTimer = setInterval(() => {
     drawWave(r, r.frames.subarray(i * n, (i + 1) * n), r.frame_times[i], "replay", r.lim);
     i = (i + 1) % nt;
@@ -159,11 +173,13 @@ function drawWave(g, frame, t, what, lim) {
   for (let x = -300; x <= 300; x += 100) { ctx.fillText(String(x), X(x), T + ph + 6); }
   ctx.fillText("x (m)", L + pw / 2, T + ph + 26);
   ctx.textAlign = "right"; ctx.textBaseline = "middle";
-  for (let z = 0; z <= z1 + 1e-9; z += 50) ctx.fillText(String(z), L - 8, Z(z));
+  for (let z = 0; z <= z1 + 1e-9; z += (z1 > 300 ? 100 : 50)) ctx.fillText(String(z), L - 8, Z(z));
   ctx.save(); ctx.translate(18, T + ph / 2); ctx.rotate(-Math.PI / 2); ctx.textAlign = "center";
   ctx.fillText("depth (m)", 0, 0); ctx.restore();
   ctx.textAlign = "left"; ctx.font = "13px sans-serif";
-  ctx.fillText(`soft layer Vs₁ = ${g.vs1} m/s`, L + 8, T + 14);
+  ctx.textAlign = "right";
+  ctx.fillText(`soft layer Vs₁ = ${g.vs1} m/s`, L + pw - 8, T + 14);
+  ctx.textAlign = "left";
   ctx.fillText(`rock Vs₂ = ${g.vs2} m/s`, L + 8, T + ph - 14);
   ctx.textAlign = "center"; ctx.font = "15px sans-serif"; ctx.textBaseline = "alphabetic";
   ctx.fillText(`Ambient-noise wavefield u(x, z, t) [${what}], t = ${t.toFixed(2)} s`, L + pw / 2, 20);
@@ -202,7 +218,7 @@ async function refreshAnalysis() {
     { x: Array.from(a.xx), y: Array.from(a.H_true), mode: "lines", name: "true H(x)", line: { color: "#555" }, xaxis: "x2", yaxis: "y2" },
     { x: xin, y: hin, mode: "markers", name: "Vs₁ / 4f₀", marker: { color: "#9467bd", size: 6 }, xaxis: "x2", yaxis: "y2" },
   ], {
-    title: { text: `f₀ and the thickness it implies (mean f₀ misfit ${a.err_mean >= 0 ? "+" : ""}${a.err_mean.toFixed(1)} %)`, font: { size: 14 } },
+    title: { text: `f₀ and the thickness it implies (${a.n_in} of ${a.nx} stations in band, mean f₀ misfit ${a.err_mean >= 0 ? "+" : ""}${a.err_mean.toFixed(1)} %)`, font: { size: 13 } },
     grid: { rows: 2, columns: 1, pattern: "independent" },
     yaxis: { title: { text: "f₀ (Hz)" }, type: "log" },
     xaxis2: { title: { text: "receiver x (m)" }, matches: "x" },

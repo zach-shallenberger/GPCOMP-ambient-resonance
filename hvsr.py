@@ -8,8 +8,9 @@ layer thickness H(x) changes along the profile. We solve the SH (antiplane) wave
 
 with a conservative 2nd-order leapfrog scheme (harmonic mu on cell faces), driven by MANY
 simultaneous sources, each emitting its own band-limited random noise. Sources sit in the
-rock below the line (body waves arriving at all incidence angles) and near the surface
-beyond both ends (surface waves arriving from the sides).
+rock below the line (body waves arriving at all incidence angles) and, optionally, near the
+surface beyond one or both ends (surface waves arriving from the sides). The interface is
+one straight plane, H(x) = h0 + (x - x_hinge) tan(dip), dipping 0-30 deg towards +x.
 
 Initial conditions: the medium is at rest, u = u_t = 0 at t = 0 (u = u_prev = 0 in the loop).
 Boundary conditions: traction-free surface mu du/dz = 0 at z = 0 (mirror ghost node, so the
@@ -101,13 +102,22 @@ class Model:
     rho1: float = 1800.0   # soft layer density [kg/m^3]
     vs2: float = 1000.0    # rock shear speed [m/s]
     rho2: float = 2300.0   # rock density
-    h0: float = 30.0       # layer thickness at x = 0 [m]
-    dip: float = 8.0       # interface dip [deg]; positive: the layer thickens towards +x
-    h_min: float = 8.0     # the interface never comes closer to the surface than this
+    h0: float = 30.0       # layer thickness at the hinge x = x_hinge [m]
+    dip: float = 0.0       # interface dip [deg], 0-30; the layer thickens towards +x
+    x_hinge: float = -150.0  # where the thickness equals h0 (left end of the receiver line)
+    x_right: float = 300.0   # right edge of the physical box: the interface is flat beyond it
     q1: float = 20.0       # soft-layer quality factor at the local resonance (0 = no damping)
 
     def thickness(self, x):
-        return np.maximum(self.h0 + np.tan(np.radians(self.dip)) * np.asarray(x, float), self.h_min)
+        """H(x) = h0 + (x - x_hinge) tan(dip): ONE straight interface across the whole model.
+        Left of the hinge it rises until it reaches the surface (H = 0, rock outcrop).
+        It only flattens inside the right-hand sponge (x > x_right), outside the physical box,
+        so the grid depth stays bounded."""
+        x = np.minimum(np.asarray(x, float), self.x_right)
+        return np.maximum(self.h0 + np.tan(np.radians(self.dip)) * (x - self.x_hinge), 0.0)
+
+    def max_thickness(self):
+        return float(self.thickness(self.x_right))
 
     @property
     def contrast(self):
@@ -115,14 +125,18 @@ class Model:
         return self.rho2 * self.vs2 / (self.rho1 * self.vs1)
 
     def f0_1d(self, x):
-        """Local 1D fundamental frequency Vs1 / (4 H(x))."""
-        return self.vs1 / (4.0 * self.thickness(x))
+        """Local 1D fundamental frequency Vs1 / (4 H(x)) (NaN where rock outcrops, H = 0)."""
+        H = self.thickness(x)
+        with np.errstate(divide="ignore"):
+            return np.where(H > 0, self.vs1 / (4.0 * np.maximum(H, 1e-9)), np.nan)
 
     def damping(self, x=0.0):
         """Viscous damping rate sigma(x) [1/s] of the layer (rho sigma u_t term). A viscous
         term gives Q = omega / sigma, so we set sigma from the LOCAL resonance,
         sigma = 2 pi f0(x) / q1: every column then has Q = q1 at its own f0 (rock is elastic)."""
-        return 2 * np.pi * self.f0_1d(x) / self.q1 if self.q1 else 0.0 * np.asarray(x, float)
+        if not self.q1:
+            return 0.0 * np.asarray(x, float)
+        return np.nan_to_num(2 * np.pi * self.f0_1d(x) / self.q1)
 
     def transfer_1d(self, f, H=None, damped=True):
         """|surface / rock-outcrop| for a vertically incident SH plane wave on a flat
@@ -157,26 +171,53 @@ class Model:
         return np.sqrt(mu / rho), rho, frac * self.damping(g.x)[None, :]
 
 
-def default_grid(dx=2.5):
+def default_grid(dx=2.5, depth=250.0):
     """Physical box 600 m x 250 m. The sponges are long (300 m sides, 400 m bottom)
     because a rock wavelength at 2 Hz is 500 m: shorter sponges reflect the low
     frequencies and shift the resonance peaks by up to 10%."""
-    return Grid(dx=dx, half_width=300.0, depth=250.0, side=300.0, bottom=400.0, cfl=0.6)
+    return Grid(dx=dx, half_width=300.0, depth=depth, side=300.0, bottom=400.0, cfl=0.6)
+
+
+def model_depth(model):
+    """Physical depth that leaves >= 130 m of rock under the deepest point of the interface
+    (room for the noise sources): 250 m for thin layers, up to ~450 m at 30 deg dip."""
+    return max(250.0, 10.0 * np.ceil((model.max_thickness() + 130.0) / 10.0))
+
+
+def grid_for(model, dx=5.0):
+    """default_grid, deepened when a steep dip takes the interface below ~120 m."""
+    return default_grid(dx, model_depth(model))
 
 
 # --------------------------------------------------------------------------------------
 # noise sources
 # --------------------------------------------------------------------------------------
 def noise_sources(n_deep=60, n_surface=0, seed=0, x_span=280.0, z_range=(110.0, 240.0),
-                  surface_x=(170.0, 290.0)):
-    """Source positions: n_deep scattered in the rock below the line (so plane-ish waves
-    arrive from all incidence angles, up to ~70 deg) and n_surface at 2 m depth beyond
-    both ends of the receiver line (surface/Love waves from both sides)."""
+                  surface_x=(170.0, 290.0), side="both", model=None, depth=250.0):
+    """Source positions.
+
+    n_deep    : sources scattered in the rock below the line (plane-ish body waves arriving
+                from all incidence angles, up to ~70 deg)
+    n_surface : sources at 2 m depth, 20-140 m beyond the ends of the receiver line
+                (surface/Love waves arriving from the sides)
+    side      : "both" (alternating left/right), "left" or "right": where the surface
+                sources sit, i.e. the direction the surface waves come from
+    model, depth : with a model, each deep source is kept at least 50 m below the interface
+                (z between max(110, H(x) + 50) and depth - 10), so steep dips still have
+                their sources in the rock. For a flat 30 m layer this is the plain z_range.
+    """
     rng = np.random.default_rng(seed)
     xd = rng.uniform(-x_span, x_span, n_deep)
-    zd = rng.uniform(*z_range, n_deep)
-    side = np.where(np.arange(n_surface) % 2 == 0, -1.0, 1.0)
-    xs = side * rng.uniform(*surface_x, n_surface)
+    u = rng.uniform(0.0, 1.0, n_deep)
+    if model is None:
+        zd = z_range[0] + (z_range[1] - z_range[0]) * u
+    else:
+        lo = np.maximum(z_range[0], model.thickness(xd) + 50.0)
+        hi = np.maximum(depth - 10.0, lo + 20.0)
+        zd = lo + (hi - lo) * u
+    sgn = {"both": np.where(np.arange(n_surface) % 2 == 0, -1.0, 1.0),
+           "left": -np.ones(n_surface), "right": np.ones(n_surface)}[side]
+    xs = sgn * rng.uniform(*surface_x, n_surface)
     return np.r_[xd, xs], np.r_[zd, np.full(n_surface, 2.0)]
 
 
@@ -343,12 +384,17 @@ def pick_f0(f, R, fmin=0.7, fmax=8.0, rel=0.6):
     return np.array(f0), np.array(A0)
 
 
-def run_profile(model, grid=None, T=40.0, seed=1, rec_x=None, progress=None, **kw):
-    """Site run + bare-rock reference run with the same noise -> ratios and f0 picks."""
+def run_profile(model, grid=None, T=40.0, seed=1, rec_x=None, progress=None, src=None,
+                n_deep=60, n_surface=0, side="both", **kw):
+    """Site run + bare-rock reference run with the SAME noise sources -> ratios and f0 picks.
+    grid defaults to grid_for(model) (deep enough for the dip); src to noise_sources()."""
+    g = grid or grid_for(model)
+    if src is None:
+        src = noise_sources(n_deep, n_surface, side=side, model=model, depth=g.depth)
     p1 = (lambda q: progress(0.5 * q)) if progress else None
     p2 = (lambda q: progress(0.5 + 0.5 * q)) if progress else None
-    site = simulate_noise(model, grid, T, rec_x, seed=seed, progress=p1, **kw)
-    ref = simulate_noise(model, grid, T, rec_x, seed=seed, homogeneous=True, progress=p2)
+    site = simulate_noise(model, g, T, rec_x, src=src, seed=seed, progress=p1, **kw)
+    ref = simulate_noise(model, g, T, rec_x, src=src, seed=seed, homogeneous=True, progress=p2)
     f, R = spectral_ratio(site, ref)
     f0, A0 = pick_f0(f, R)
-    return dict(site=site, ref=ref, f=f, R=R, f0=f0, A0=A0, rec_x=site["rec_x"])
+    return dict(site=site, ref=ref, f=f, R=R, f0=f0, A0=A0, rec_x=site["rec_x"], src=src)

@@ -4,7 +4,7 @@
 
 **Geophysical problem.** The horizontal-to-vertical spectral ratio (HVSR) of ambient noise is one of the most widely used tools for mapping soft sediments: its peak frequency f₀ gives the depth to bedrock through the 1D rule f₀ = Vs₁/4H, and its peak tells how strongly the site amplifies shaking, which matters for seismic hazard and for buildings whose natural period matches the site. The 1D rule assumes flat layers. This project asks how wrong it becomes when the soft layer sits on a **dipping** bedrock interface, and how that depends on the impedance contrast.
 
-**Model.** A 2D depth slice (x–z) with a soft layer over rock. The user sets the interface **dip** and the **property contrast** (Vs and density, so the impedance contrast). 60 random noise sources in the rock fire band-limited noise at the same time, so waves reach the surface from all directions.
+**Model.** A 2D depth slice (x–z) with a soft layer over rock. The user sets the interface **dip** (0–30°) and the **property contrast** (Vs and density, so the impedance contrast). The interface is one straight plane through the whole model, H(x) = h₀ + (x + 150 m) tan(dip): h₀ is the thickness under the first station and the layer thickens to the right; left of the line the plane reaches the surface, where rock outcrops. The model is deepened automatically for steep dips. A user-set number of random noise sources in the rock (60 by default) fire band-limited noise at the same time, so waves reach the surface from all directions. Optionally, surface-wave sources (their own number) can be added beyond both ends of the line, or only the left or only the right end, to see how directional surface-wave noise changes the result.
 
 **Governing equation.** The SH (antiplane) wave equation for the out-of-plane displacement u(x, z, t):
 
@@ -69,8 +69,8 @@ python -m http.server 8000      # then open http://localhost:8000/web/
 ```python
 import hvsr as H
 
-m = H.Model(vs1=250, vs2=1000, h0=30, dip=10)     # soft layer over rock, 10 deg dip
-r = H.run_profile(m, H.default_grid(5.0), T=60)   # site run + bare-rock reference (~15 s)
+m = H.Model(vs1=250, vs2=1000, h0=10, dip=10)     # 10 m under the first station, 10 deg dip
+r = H.run_profile(m, H.grid_for(m, 5.0), T=60)    # site run + bare-rock reference (~12 s)
 for x, f0 in zip(r["rec_x"], r["f0"]):
     print(f"x = {x:5.0f} m   f0 = {f0:.2f} Hz   1D Vs1/4H = {m.f0_1d(x):.2f} Hz")
 ```
@@ -78,18 +78,18 @@ for x, f0 in zip(r["rec_x"], r["f0"]):
 Expected result (the noise is seeded, so the numbers repeat; 31 lines, every 5th shown):
 
 ```
-x =  -150 m   f0 = 7.38 Hz   1D Vs1/4H = 7.81 Hz
-x =  -100 m   f0 = 5.66 Hz   1D Vs1/4H = 5.05 Hz
-x =   -50 m   f0 = 3.38 Hz   1D Vs1/4H = 2.95 Hz
-x =     0 m   f0 = 2.48 Hz   1D Vs1/4H = 2.08 Hz
-x =    50 m   f0 = 1.68 Hz   1D Vs1/4H = 1.61 Hz
-x =   100 m   f0 = 1.57 Hz   1D Vs1/4H = 1.31 Hz
-x =   150 m   f0 = 1.48 Hz   1D Vs1/4H = 1.11 Hz
+x =  -150 m   f0 = 6.82 Hz   1D Vs1/4H = 6.25 Hz
+x =  -100 m   f0 = 4.08 Hz   1D Vs1/4H = 3.32 Hz
+x =   -50 m   f0 = 2.61 Hz   1D Vs1/4H = 2.26 Hz
+x =     0 m   f0 = 2.17 Hz   1D Vs1/4H = 1.71 Hz
+x =    50 m   f0 = 1.49 Hz   1D Vs1/4H = 1.38 Hz
+x =   100 m   f0 = 1.44 Hz   1D Vs1/4H = 1.16 Hz
+x =   150 m   f0 = 1.20 Hz   1D Vs1/4H = 0.99 Hz
 ```
 
-f₀ falls from about 7 Hz to 1.5 Hz as the layer thickens to the right, but more smoothly than the 1D rule: under the thick side f₀ is up to about 35% too high, so H = Vs₁/4f₀ would put bedrock too shallow. That is the main finding below.
+f₀ falls from about 7 Hz to 1.2 Hz as the layer thickens to the right, but more smoothly than the 1D rule: over most of the line f₀ is 10–25% too high, so H = Vs₁/4f₀ would put bedrock too shallow. That is the main finding below.
 
-**Expected app result.** With the default sliders (the web app and the Panel app give the same numbers) (Vs₁ 250 m/s, Vs₂ 1000 m/s, 30 m at x = 0, 5° dip, Q 20, 60 s of noise) the app reports an impedance contrast of 5.2 and a 1D f₀ of 2.08 Hz at x = 0. The ratio panel shows a bright band falling from about 4 Hz on the left to about 1.5 Hz on the right, with the picked f₀ (red dots) close to, and slightly above, the white dashed 1D line; the implied thickness follows the true H(x) to within a few metres (screenshot above). At station 16 (x = 0) the tiles show f₀ = 2.25 Hz against a true 1D 2.09 Hz, a peak amplification of ×4.1 against ×4.3, and a depth to rock of 28 m against the true 30 m.
+**Expected app result.** With the default sliders (the web app and the Panel app give the same numbers) (Vs₁ 250 m/s, Vs₂ 1000 m/s, 10 m under the first station, 10° dip, Q 20, 60 rock sources, no surface-wave sources, 60 s of noise) the app reports an impedance contrast of 5.2 and H from 10 to 63 m under the line, so a 1D f₀ from 6.25 to 0.99 Hz. The ratio panel shows a bright band falling from about 7 Hz on the left to about 1.2 Hz on the right, with the picked f₀ (red dots) above the white dashed 1D line; all 31 stations are in band and the mean f₀ misfit is about +17% (screenshot above). At station 16 (x = 0) the tiles show f₀ = 2.17 Hz against a true 1D 1.72 Hz, a peak amplification of ×3.6 against ×4.3, and a depth to rock of 29 m against the true 36 m.
 
 Units are SI (m, s, m/s, kg/m³).
 
