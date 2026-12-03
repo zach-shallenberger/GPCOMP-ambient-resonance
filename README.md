@@ -30,7 +30,7 @@ where σ(x, z) is the sponge damping plus a viscous damping in the soft layer (Q
 | `.github/workflows/pages.yml` | GitHub Actions workflow. On every push to `main` it smoke-tests `hvsr.py`, copies `web/` and `hvsr.py` into one folder and deploys it to GitHub Pages. |
 | `hvsr_app.py` | Optional local version of the same interface in Panel (`panel serve hvsr_app.py --show`). It imports the same `hvsr.py`. |
 | `hvsr_verification.ipynb` | FD vs the analytic 1D SH transfer function (f₀ 2.087 vs 2.084 Hz, peak 5.17 vs 5.11, 1.5% L2 error). Convergence order 1.8 in Δx and 1.7 in Δt. Sponge length: 150 m gives 32% error at 1–4 Hz, 400 m gives 5%, 1000 m gives 1%. The sub-cell interface keeps f₀ within 1.6% between grid nodes. Flat layer under noise from all directions: f₀ within 3.6%. |
-| `hvsr_analytical_verification.ipynb` | The solver against closed-form results for a layer over a half-space: the full 1D SH transfer function, f₀ = Vs₁/4H for many thicknesses and speeds, higher modes at (2n+1)f₀ with equal heights, peak amplitude = impedance contrast C undamped and 1/(1/C + π/4Q) damped (whether the contrast comes from density or velocity), 2nd-order grid convergence of all of these, and the recovery of the local 1D rule f₀(x) = Vs₁/4H(x) as the dip goes to 0. About 5 min to run. |
+| `hvsr_analytical_verification.ipynb` | The solver against closed-form results for a layer over a half-space: f₀ = Vs₁/4H for 19 thicknesses (15–60 m) and 21 layer speeds (150–400 m/s), all within 1.6%, and grid convergence of the misfit to the 1D SH transfer function (observed order 1.7). About 3 min to run. |
 | `hvsr_dipping_layer.ipynb` | **Main results** (below). About 10 min to run. |
 
 ## Main findings
@@ -63,7 +63,7 @@ python -m http.server 8000      # then open http://localhost:8000/web/
 
 **Optional local Panel app.** `panel serve hvsr_app.py --show` runs the same solver natively (about 12 s per model) and caches every model in `.cache/`.
 
-**Notebooks.** Run `jupyter notebook`, open a notebook and choose *Run All*: `hvsr_verification` takes about 1.5 min, `hvsr_analytical_verification` about 5 min, `hvsr_dipping_layer` about 10 min.
+**Notebooks.** Run `jupyter notebook`, open a notebook and choose *Run All*: `hvsr_verification` takes about 1.5 min, `hvsr_analytical_verification` about 3 min, `hvsr_dipping_layer` about 10 min.
 
 **Working example (from your own script).** This runs the default dipping model without the UI:
 
