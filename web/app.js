@@ -55,12 +55,16 @@ function params() {
   return p;
 }
 
-for (const k of [...MODEL_KEYS, "b", "station"]) {
+for (const k of [...MODEL_KEYS.filter((k) => k !== "q"), "b", "station"]) {
   const show = () => { $(k + "-v").textContent = (FMT[k] || String)($(k).value); };
   $(k).addEventListener("input", show); show();
 }
 for (const k of [...MODEL_KEYS, "n_deep", "surface", "n_surface", "side"]) $(k).addEventListener("change", updateInfo);
-$("surface").addEventListener("change", () => { $("surface-opts").hidden = !$("surface").checked; });
+$("surface").addEventListener("change", () => {
+  const on = $("surface").checked;
+  $("n_surface").disabled = $("side").disabled = !on;
+  $("surface-opts").classList.toggle("disabled", !on);
+});
 $("b").addEventListener("change", refreshAnalysis);
 $("station").addEventListener("input", () => {
   const j = Number($("station").value) - 1;
