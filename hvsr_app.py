@@ -66,17 +66,17 @@ w_vs2 = pn.widgets.IntSlider(name="Rock Vs₂ (m/s)", start=400, end=2000, step=
 w_rho = pn.widgets.FloatSlider(name="Density ratio ρ₂/ρ₁ (ρ₁ = 1800 kg/m³)", start=1.0, end=1.5, step=0.05, value=1.3)
 w_h0 = pn.widgets.IntSlider(name="Layer thickness at the first station, x = -150 m (m)", start=5, end=60, step=1, value=10)
 w_dip = pn.widgets.FloatSlider(name="Interface dip (deg, thickens to the right)", start=0, end=30, step=1, value=10)
-w_q = pn.widgets.IntSlider(name="Soft-layer Q (0 = no damping)", start=0, end=100, step=5, value=20)
+Q_LAYER = 20.0     # fixed soft-layer damping: quality factor at the local resonance
 w_deep = pn.widgets.IntInput(name="Noise sources in the rock", start=1, end=300, value=60)
 w_has_surf = pn.widgets.Checkbox(name="Add surface-wave sources (2 m deep, 20-140 m beyond the line ends)", value=False)
-w_surf = pn.widgets.IntInput(name="Number of surface-wave sources", start=1, end=60, value=10, visible=False)
+w_surf = pn.widgets.IntInput(name="Number of surface-wave sources", start=1, end=60, value=10, disabled=True)
 w_side = pn.widgets.Select(name="Surface waves arrive from",
                            options={"both sides": "both", "left only (thin side)": "left", "right only (thick side)": "right"},
-                           value="both", visible=False)
+                           value="both", disabled=True)
 
 
 def _toggle_surface(e):
-    w_surf.visible = w_side.visible = e.new
+    w_surf.disabled = w_side.disabled = not e.new
 
 
 w_has_surf.param.watch(_toggle_surface, "value")
@@ -93,7 +93,7 @@ state = {"run": None}
 
 def current_model():
     return H.Model(vs1=w_vs1.value, vs2=w_vs2.value, rho1=1800.0, rho2=1800.0 * w_rho.value,
-                   h0=float(w_h0.value), dip=float(w_dip.value), q1=float(w_q.value))
+                   h0=float(w_h0.value), dip=float(w_dip.value), q1=Q_LAYER)
 
 
 def show_contrast(*_):
@@ -321,7 +321,7 @@ summary = pn.pane.Markdown(
 
 
 controls = pn.Column(
-    "### Model (needs a solver run)", w_grid, w_vs1, w_vs2, w_rho, w_h0, w_dip, w_q, contrast_note,
+    "### Model (needs a solver run)", w_grid, w_vs1, w_vs2, w_rho, w_h0, w_dip, contrast_note,
     "### Noise", w_deep, w_has_surf, w_surf, w_side, w_T, w_run, bar, status,
     "### Analysis (instant)", w_ko,
     pn.pane.Markdown("2D depth slice, SH wave equation ρu_tt = ∇·(μ∇u) with a free surface, solved by "

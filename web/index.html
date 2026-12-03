@@ -27,19 +27,18 @@
     <input type="range" id="h0" min="5" max="60" step="1" value="10"></label>
   <label>Interface dip (deg, thickens to the right): <b id="dip-v"></b>
     <input type="range" id="dip" min="0" max="30" step="1" value="10"></label>
-  <label>Soft-layer Q (0 = no damping): <b id="q-v"></b>
-    <input type="range" id="q" min="0" max="100" step="5" value="20"></label>
+  <input type="hidden" id="q" value="20">
   <p class="note" id="contrast">Impedance contrast ρ₂Vs₂/ρ₁Vs₁ and 1D f₀ appear here.</p>
 
   <h2>Noise and grid</h2>
   <label>Noise sources in the rock
     <input type="number" id="n_deep" min="1" max="300" step="1" value="60"></label>
   <label class="check"><input type="checkbox" id="surface"> Add surface-wave sources (2 m deep, 20–140 m beyond the line ends)</label>
-  <div id="surface-opts" hidden>
+  <div id="surface-opts" class="disabled">
     <label>Number of surface-wave sources
-      <input type="number" id="n_surface" min="1" max="60" step="1" value="10"></label>
+      <input type="number" id="n_surface" min="1" max="60" step="1" value="10" disabled></label>
     <label>Surface waves arrive from
-      <select id="side"><option value="both" selected>both sides</option><option value="left">left only (thin side)</option><option value="right">right only (thick side)</option></select></label>
+      <select id="side" disabled><option value="both" selected>both sides</option><option value="left">left only (thin side)</option><option value="right">right only (thick side)</option></select></label>
   </div>
   <label>Noise record length
     <select id="T"><option value="30">30 s</option><option value="60" selected>60 s</option><option value="120">120 s</option></select></label>
@@ -79,7 +78,7 @@
   </section>
 
   <section class="card note">
-    <p><b>Model.</b> ρu<sub>tt</sub> + ρσu<sub>t</sub> = ∂<sub>x</sub>(μ∂<sub>x</sub>u) + ∂<sub>z</sub>(μ∂<sub>z</sub>u) + ρf with μ = ρVs², a traction-free surface and absorbing sponges, solved by 2nd-order leapfrog finite differences. Noise sources in the rock (and, optionally, surface-wave sources beyond one or both ends of the line) fire band-limited random noise at the same time. The interface is one straight plane through the whole model; left of the first station it rises to the surface, where rock outcrops. Each station's spectrum is divided by the spectrum of bare rock under the same noise.</p>
+    <p><b>Model.</b> ρu<sub>tt</sub> + ρσu<sub>t</sub> = ∂<sub>x</sub>(μ∂<sub>x</sub>u) + ∂<sub>z</sub>(μ∂<sub>z</sub>u) + ρf with μ = ρVs², a traction-free surface and absorbing sponges, solved by 2nd-order leapfrog finite differences. Noise sources in the rock (and, optionally, surface-wave sources beyond one or both ends of the line) fire band-limited random noise at the same time. The interface is one straight plane through the whole model; left of the first station it rises to the surface, where rock outcrops. The soft layer has a fixed, realistic damping (quality factor Q = 20 at its resonance). Each station's spectrum is divided by the spectrum of bare rock under the same noise.</p>
     <p><b>Simplification.</b> An SH model has only a horizontal component, so the "H/V" shown is the site-to-rock spectral ratio. Field HVSR divides by the vertical component instead. Both peak near the same f₀ for a strong impedance contrast.</p>
     <p id="versions"></p>
     <p>Source code, verification notebooks and README: <a href="https://github.com/zach-shallenberger/GPCOMP-ambient-resonance">github.com/zach-shallenberger/GPCOMP-ambient-resonance</a></p>

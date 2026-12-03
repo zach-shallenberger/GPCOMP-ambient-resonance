@@ -43,3 +43,4 @@ a { color: var(--accent); }
   aside { position: static; max-height: none; overflow: visible; }
   .grid2 { grid-template-columns: 1fr; }
 }
+#surface-opts.disabled { opacity: 0.5; }
